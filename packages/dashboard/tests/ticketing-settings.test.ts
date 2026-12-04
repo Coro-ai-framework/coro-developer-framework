@@ -23,6 +23,7 @@ function policy(preset: ResolvedTicketingPolicy['preset'], jobStartedStatus: str
     tracker: 'auto',
     preset,
     read: { planMode: true, jobs: true, commentsAtPhaseStart: false },
+    write: { planMode: 'ask' },
     linking: { branchName: true, prTitle: true, prBody: true },
     sourceTicket: { on: { jobStarted: action(true, jobStartedStatus), planReady: action(false) } },
     workItemTickets: {
@@ -87,6 +88,12 @@ describe('effectiveValue / setField', () => {
   it('treats false and null as set values', () => {
     const doc = setField({}, presets, ['enabled'], false)
     expect(effectiveValue(doc, presets, ['enabled'])).toBe(false)
+  })
+
+  it('stores the plan-mode write opt-out only when it differs from the preset', () => {
+    const doc = setField({}, presets, ['write', 'planMode'], 'off')
+    expect(doc).toEqual({ write: { planMode: 'off' } })
+    expect(setField(doc, presets, ['write', 'planMode'], 'ask')).toEqual({})
   })
 })
 

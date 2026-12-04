@@ -550,6 +550,83 @@ describe('runIntakeStream', () => {
     expect(events.at(-1)).toMatchObject({ type: 'done' })
   })
 
+  it('attaches the bound tracker MCP and asks once with the full write payload', async () => {
+    const longComment = 'approved '.repeat(400)
+    fs.writeFileSync(
+      path.join(tmpHome, '.coro', 'config.json'),
+      JSON.stringify({
+        ticketing: { write: { planMode: 'ask' } },
+        mcpServers: {
+          'jira-byo': {
+            type: 'stdio',
+            command: 'node',
+            args: ['jira-server.js'],
+          },
+        },
+      }),
+    )
+
+    let attached: Record<string, unknown> | undefined
+    const executor = {
+      manifest: { id: 'anthropic', kind: 'executor' as const },
+      inspectMcpServers: async () => [{
+        name: 'jira-byo',
+        toolPrefix: 'mcp__jira-byo__',
+        status: 'connected' as const,
+        tools: [
+          { name: 'jira_get_issue', readOnly: true },
+          { name: 'jira_transition_issue', readOnly: false },
+          { name: 'jira_add_comment', readOnly: false },
+        ],
+      }],
+      chat: async (req: {
+        pluginMcpServers?: Record<string, unknown>
+        permissionGate?: (name: string, input: unknown) => Promise<{ allow: boolean; reason?: string }>
+        messages: ReadonlyArray<{ role: string; content: string }>
+      }) => {
+        attached = req.pluginMcpServers
+        expect(req.messages.at(-1)?.content).toContain('Do not claim plan mode has a fixed no-write boundary')
+        const input = { issue_key: 'WS-42', comment: longComment }
+        const pending = req.permissionGate!('mcp__jira-byo__jira_add_comment', input)
+        const { listPendingIntakePermissions, resolveIntakePermission } = await import('../../src/intake/permissions')
+        const [request] = listPendingIntakePermissions('session-tracker-write')
+        expect(request).toMatchObject({
+          risk: 'mutating',
+          allowedDecisions: ['once', 'deny'],
+          detail: input,
+        })
+        resolveIntakePermission('session-tracker-write', request!.requestId, { decision: 'once' })
+        await expect(pending).resolves.toEqual({ allow: true })
+        return {
+          output: 'Comment added.',
+          usage: { inputTokens: 2, outputTokens: 2, cacheReadInputTokens: 0, cacheCreationInputTokens: 0 },
+          toolCalls: [],
+        }
+      },
+    }
+    const registry = {
+      all: () => [],
+      resolveTracker: () => { throw new Error('no tracker plugin') },
+      resolveExecutor: () => executor,
+    } as unknown as PluginRegistry
+
+    const events = []
+    for await (const event of runIntakeStream({
+      sessionId: 'session-tracker-write',
+      message: 'Add this comment to WS-42',
+      context: { recentRepos: [], recentReviewers: [], availableWorkflows: [] },
+      registry,
+      settings,
+      signal: new AbortController().signal,
+    })) {
+      events.push(event)
+    }
+
+    expect(attached).toHaveProperty('jira-byo')
+    expect(events.some(e => e.type === 'permission_request')).toBe(true)
+    expect(events.at(-1)).toMatchObject({ type: 'done' })
+  })
+
   it('round-trips executor sessionState and a stable work root across turns', async () => {
     const seen: Array<{ sessionState?: unknown; cwd?: string }> = []
     const registry = {

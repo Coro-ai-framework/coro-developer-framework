@@ -36,6 +36,7 @@ import {
   buildIntakeSystemPrompt,
   formatIntakeUserPrompt,
   renderDispatchedRunBlock,
+  renderTrackerAccessBlock,
   type IntakeContext,
   type IntakeMessage,
 } from './system-prompt'
@@ -404,6 +405,10 @@ async function* executeIntakeTurn(
         ...(trackerAccess
           ? {
               blockedTools: trackerAccess.blockedTools,
+              approvalRequiredTools: trackerAccess.approvalRequiredTools,
+              allowedTrackerToolsByPrefix: trackerAccess.allowedTrackerToolsByPrefix,
+              isApprovalRequired: (name: string) =>
+                trackerAccess.approvalRequiredTools.has(name) && !sessionTurnedOff(trackerAccess.accessId),
               isPreApproved: (name: string) =>
                 trackerAccess.preApprovedTools.has(name) && !sessionTurnedOff(trackerAccess.accessId),
             }
@@ -462,18 +467,15 @@ async function* executeIntakeTurn(
   )
 
   const trackerPrompt = trackerAccess?.prompt
+  const effectiveTrackerPrompt = trackerPrompt?.source === 'mcp' && sessionTurnedOff(trackerAccess?.accessId)
+    ? { ...trackerPrompt, readTools: {}, writeTools: {} }
+    : trackerPrompt
   const systemPrompt = buildIntakeSystemPrompt(options.context, {
     toolsEnabled: hasTools,
     pastJobsEnabled,
     checkoutEnabled,
     trackerToolsEnabled: tools.some(t => t.name === 'tracker_get_issue'),
-    ...(trackerPrompt
-      ? {
-          tracker: trackerPrompt.source === 'mcp' && sessionTurnedOff(trackerAccess?.accessId)
-            ? { ...trackerPrompt, readTools: {} }
-            : trackerPrompt,
-        }
-      : {}),
+    ...(effectiveTrackerPrompt ? { tracker: effectiveTrackerPrompt } : {}),
     planModeMcpServerIds: planModeMcpServerIds.filter(id => id !== trackerServerId),
     subagentsEnabled: Boolean(subagents),
     runControlEnabled: controlTools.length > 0,
@@ -512,12 +514,15 @@ async function* executeIntakeTurn(
   // Recorded turns keep the developer's raw text (see `recordIntakeTurn`
   // below), so the block is re-derived per turn and never replayed stale
   // out of the transcript.
-  const conversation = buildIntakeMessages(
-    session,
-    dispatchedRunIds.length > 0
-      ? `${renderDispatchedRunBlock(dispatchedRunIds, controlTools.length > 0)}\n\n${userMessage}`
-      : userMessage,
-  )
+  const liveTrackerAccess = renderTrackerAccessBlock(effectiveTrackerPrompt)
+  const framedUserMessage = [
+    ...(dispatchedRunIds.length > 0
+      ? [renderDispatchedRunBlock(dispatchedRunIds, controlTools.length > 0)]
+      : []),
+    ...(liveTrackerAccess ? [liveTrackerAccess] : []),
+    userMessage,
+  ].join('\n\n')
+  const conversation = buildIntakeMessages(session, framedUserMessage)
   const emptyMcp = createSdkMcpServer({ name: 'coro', tools: [] })
   const hookPolicy = { allowedTools: [] as string[], writeRoots: [] as string[] }
 

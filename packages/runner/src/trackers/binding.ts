@@ -35,6 +35,8 @@ export interface TrackerBinding {
   source: 'plugin' | 'mcp'
   /** Plugin manifest id, or the MCP server name as the session reports it. */
   id: string
+  /** Exact executor tool prefix for MCP bindings, including the trailing separator. */
+  toolPrefix?: string
   /** The value that pins this binding in `ticketing.tracker` / `params.tracker`. */
   selector: string
   provider: string
@@ -107,9 +109,14 @@ export function mcpTrackerBinding(server: ExecutorMcpServerInfo, profile?: Track
     }
     for (const t of server.tools) {
       const op = opByName.get(t.name)
-      // Annotations win; without them a profile-known read is a read, and
-      // anything unknown is treated as a write so plan mode cannot reach it.
-      const read = t.readOnly ?? (op ? isReadOp(op) : false)
+      // Only profile-known reads can be pre-approved in plan mode. A server
+      // cannot relabel a known mutation (or an unknown tool) as read-only,
+      // while explicit destructive / non-read annotations remain conservative.
+      const read =
+        op !== undefined &&
+        isReadOp(op) &&
+        t.readOnly !== false &&
+        t.destructive !== true
       ;(read ? readTools : writeTools).add(qualify(t.name))
     }
   } else {
@@ -123,6 +130,7 @@ export function mcpTrackerBinding(server: ExecutorMcpServerInfo, profile?: Track
   return {
     source: 'mcp',
     id: server.name,
+    toolPrefix: server.toolPrefix,
     selector: `${MCP_TRACKER_PREFIX}${server.name}`,
     provider: profile?.provider ?? 'unknown',
     displayName: profile ? `${profile.displayName} via ${server.name}` : server.name,

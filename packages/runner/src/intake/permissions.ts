@@ -17,6 +17,7 @@ import {
   validateLocalConfig,
   type LocalConfig,
 } from '../config/local-config'
+import { isKnownTrackerWriteToolName } from '../trackers/profiles'
 import { describeRunControl } from './run-control'
 
 export const INTAKE_PERMISSION_TIMEOUT_MS = 10 * 60_000
@@ -133,10 +134,30 @@ export function classifyIntakeTool(
     checkoutAvailable?: boolean
     /** Tool name → refusal reason. Checked before any capability or rule. */
     blockedTools?: ReadonlyMap<string, string>
+    /** MCP writes that must be approved once, regardless of server mode. */
+    approvalRequiredTools?: ReadonlySet<string>
+    /** Recognized tracker MCP prefixes and the exact read/approved-write tools allowed on each. */
+    allowedTrackerToolsByPrefix?: ReadonlyMap<string, ReadonlySet<string>>
   },
 ): ToolClass {
   const blocked = ctx.blockedTools?.get(toolName)
   if (blocked) return { kind: 'deny', reason: blocked }
+  const approvalRequired = ctx.approvalRequiredTools?.has(toolName) === true
+  for (const [prefix, allowed] of ctx.allowedTrackerToolsByPrefix ?? []) {
+    if (toolName.startsWith(prefix) && !allowed.has(toolName)) {
+      return {
+        kind: 'deny',
+        reason: 'This tool is not a classified read or approved write on the bound tracker MCP.',
+      }
+    }
+  }
+  if (!approvalRequired && isKnownTrackerWriteToolName(toolName)) {
+    return {
+      kind: 'deny',
+      reason: 'Tracker writes are unavailable unless this is the bound tracker and plan-mode write approval is enabled.',
+    }
+  }
+  const mcpRisk: IntakePermissionRisk = approvalRequired ? 'mutating' : 'normal'
   if (toolName === 'Bash' || toolName === 'shell') {
     if (readBool(input, 'run_in_background')) {
       return { kind: 'deny', reason: 'Background shells are not available in plan mode; run the command in the foreground.' }
@@ -235,7 +256,7 @@ export function classifyIntakeTool(
       capability: 'mcp:claude_ai',
       title: `Use ${server}: ${tool}`,
       subject: toolName,
-      risk: 'normal',
+      risk: mcpRisk,
       ruleName: 'mcp',
       ruleSubject: toolName,
     }
@@ -264,7 +285,7 @@ export function classifyIntakeTool(
       capability: `mcp:${mcp.serverId}`,
       title: `Use ${mcp.serverId}: ${mcp.toolName}`,
       subject: toolName,
-      risk: 'normal',
+      risk: mcpRisk,
       ruleName: 'mcp',
       ruleSubject: toolName,
     }
@@ -441,6 +462,16 @@ export function createIntakePermissionBroker(opts: {
   /** When scm_checkout is offered, a shell clone is refused instead of prompted. */
   checkoutAvailable?: boolean
   blockedTools?: ReadonlyMap<string, string>
+  /** MCP writes classified as mutating, so persistent grants cannot bypass approval. */
+  approvalRequiredTools?: ReadonlySet<string>
+  /** Fail-closed exact allowlists for recognized tracker MCP servers. */
+  allowedTrackerToolsByPrefix?: ReadonlyMap<string, ReadonlySet<string>>
+  /**
+   * True while a particular approval-required call may prompt. This lets a
+   * bound tracker write bypass an MCP server's default-off mode without
+   * overriding an explicit per-conversation off.
+   */
+  isApprovalRequired?: (toolName: string) => boolean
   /** Allowed without a prompt even when the capability's default is off. Deny rules still apply. */
   isPreApproved?: (toolName: string) => boolean
   emit: (event: BrokerEmitEvent) => void
@@ -520,6 +551,8 @@ export function createIntakePermissionBroker(opts: {
         attachedMcpIds: opts.attachedMcpIds,
         checkoutAvailable: opts.checkoutAvailable,
         blockedTools: opts.blockedTools,
+        approvalRequiredTools: opts.approvalRequiredTools,
+        allowedTrackerToolsByPrefix: opts.allowedTrackerToolsByPrefix,
       })
       if (cls.kind === 'deny') return { allow: false, reason: cls.reason }
       const access = opts.getAccess()
@@ -530,8 +563,9 @@ export function createIntakePermissionBroker(opts: {
         }
       }
       if (opts.isPreApproved?.(toolName)) return { allow: true }
+      const approvalRequired = opts.isApprovalRequired?.(toolName) === true
       const mode = modeFor(access, cls.capability)
-      if (mode === 'off') {
+      if (mode === 'off' && !approvalRequired) {
         return {
           allow: false,
           reason: `${capabilityLabel(cls.capability)} is off for this conversation. If you need it, call request_tool_access with capability "${cls.capability}" and a one-line reason. Do not retry this call.`,
@@ -558,7 +592,7 @@ export function createIntakePermissionBroker(opts: {
         toolName,
         title: cls.title,
         subject: cls.subject,
-        detail: clampDetail(input),
+        detail: permissionDetail(input, cls.risk),
         risk: cls.risk,
         ...(suggested ? { suggestedRule: suggested } : {}),
         allowedDecisions: cls.risk === 'normal' ? ['once', 'conversation', 'always', 'deny'] : ['once', 'deny'],
@@ -699,7 +733,11 @@ function pushUnique(list: string[], value: string): void {
   if (!list.includes(value)) list.push(value)
 }
 
-function clampDetail(input: unknown): unknown {
+function permissionDetail(input: unknown, risk: IntakePermissionRisk): unknown {
+  // A developer approving an external mutation must be able to inspect the
+  // complete payload. Tool inputs are JSON values supplied by the executor.
+  if (risk === 'mutating') return input
+
   let text: string
   try { text = JSON.stringify(input) ?? '' }
   catch { text = String(input) }

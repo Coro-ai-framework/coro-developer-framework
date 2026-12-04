@@ -66,6 +66,14 @@ const ticketEventActionSchema = z.object({
   }).strict().optional(),
 }).strict()
 
+const planModeWritePolicySchema = z.object({
+  /**
+   * Plan mode may only write through the bound tracker MCP, and every
+   * concrete call still requires one-time developer approval.
+   */
+  planMode: z.enum(['off', 'ask']).optional(),
+}).strict()
+
 function eventMapSchema<const E extends readonly string[]>(events: E) {
   const shape = Object.fromEntries(events.map(e => [e, ticketEventActionSchema.optional()])) as {
     [K in E[number]]: z.ZodOptional<typeof ticketEventActionSchema>
@@ -136,6 +144,8 @@ export type TicketingOverride = z.infer<typeof ticketingOverrideSchema>
 
 export const ticketingConfigSchema = z.object({
   ...ticketingPolicyShape,
+  /** Install-level intake capability; never accepted from a run patch or override. */
+  write: planModeWritePolicySchema.optional(),
   overrides: z.array(ticketingOverrideSchema).optional(),
 }).strict()
 export type TicketingConfig = z.infer<typeof ticketingConfigSchema>
@@ -153,6 +163,7 @@ export interface ResolvedTicketingPolicy {
   tracker: string
   preset: TicketingPreset
   read: { planMode: boolean; jobs: boolean; commentsAtPhaseStart: boolean }
+  write: { planMode: 'off' | 'ask' }
   linking: { branchName: boolean; prTitle: boolean; prBody: boolean }
   sourceTicket: { on: Record<SourceTicketEvent, ResolvedTicketEventAction> }
   workItemTickets: {
@@ -188,6 +199,7 @@ function defaultPolicy(): ResolvedTicketingPolicy {
     tracker: 'auto',
     preset: 'minimal',
     read: { planMode: true, jobs: true, commentsAtPhaseStart: false },
+    write: { planMode: 'ask' },
     linking: { branchName: true, prTitle: true, prBody: true },
     sourceTicket: {
       on: {
@@ -351,8 +363,9 @@ export function resolveTicketingPolicyDetailed(
   const project = ticketProjectFromKey(context.ticketProject) ?? context.ticketProject?.trim().toUpperCase()
 
   if (config) {
-    const { overrides, ...top } = config
+    const { overrides, write, ...top } = config
     applyLayer(policy, top)
+    if (write?.planMode) policy.write.planMode = write.planMode
     const matching = (overrides ?? [])
       .map((o, index) => ({ o, index }))
       .filter(({ o }) => overrideMatches(o, context.repo, project))

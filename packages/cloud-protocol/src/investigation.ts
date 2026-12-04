@@ -117,7 +117,7 @@ export interface IntakePermissionRequest {
   title: string
   /** The command / URL / path / MCP tool / model's reason. Shown in a mono block. */
   subject: string
-  /** Raw tool input, JSON-clamped to 2,000 chars. */
+  /** Raw tool input. Read-only calls may be JSON-clamped; mutations retain the full approval payload. */
   detail?: unknown
   risk: IntakePermissionRisk
   /** Omitted when risk !== 'normal' or kind === 'capability'. */

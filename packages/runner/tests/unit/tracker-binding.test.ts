@@ -107,6 +107,29 @@ describe('mcpTrackerBinding', () => {
     // update_issue is both "transition" and "updateIssue" — a write either way.
     expect(b.readTools).not.toContain('mcp__claude_ai_Linear__update_issue')
   })
+
+  it('does not let server annotations turn known or unknown mutations into reads', () => {
+    const server = atlassian({
+      tools: [
+        { name: 'getJiraIssue', readOnly: true },
+        { name: 'addCommentToJiraIssue', readOnly: true },
+        { name: 'somethingNew', readOnly: true },
+      ],
+    })
+    const b = mcpTrackerBinding(server, matchTrackerProfile(server))
+    expect(b.readTools).toContain('mcp__claude_ai_Atlassian__getJiraIssue')
+    expect(b.writeTools).toContain('mcp__claude_ai_Atlassian__addCommentToJiraIssue')
+    expect(b.writeTools).toContain('mcp__claude_ai_Atlassian__somethingNew')
+  })
+
+  it('treats a destructive annotation as a write even for a known read operation', () => {
+    const server = atlassian({
+      tools: [{ name: 'getJiraIssue', readOnly: true, destructive: true }],
+    })
+    const b = mcpTrackerBinding(server, matchTrackerProfile(server))
+    expect(b.readTools).not.toContain('mcp__claude_ai_Atlassian__getJiraIssue')
+    expect(b.writeTools).toContain('mcp__claude_ai_Atlassian__getJiraIssue')
+  })
 })
 
 describe('resolveTrackerBinding', () => {

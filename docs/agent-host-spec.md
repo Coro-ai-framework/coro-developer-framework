@@ -197,14 +197,19 @@ Investigative intake path for the dashboard's plan-mode conversation. Implemente
   job. API-key Anthropic uses `/v1/messages`; OpenAI uses Responses.
   When `settings.intake.toolsEnabled !== false` (default) and installed
   plugins expose read helpers, `chat()` runs a bounded tool-use loop
-  (`INTAKE_MAX_TOOL_ROUNDS`) with a curated read-only set:
+  (`INTAKE_MAX_TOOL_ROUNDS`) with a curated lookup set:
   `tracker_get_issue`, `tracker_get_comments`, `tracker_search_issues`,
   `scm_read_file`, `scm_search_code`, `scm_list_files`, and — when a
   `StateBackend` is attached — `list_past_jobs` (index), `get_past_job`
   (slim summary + artefact catalog), `read_past_job_artifact`,
   `list_past_job_files`, `read_past_job_file` (pageable reads of one
   artefact or workspace file; not the retrospective history MCP
-  surface). No write tools.
+  surface). Plan-mode tracker writes default to the install-level
+  `ticketing.write.planMode: "ask"` policy: only profile-mapped writes on
+  the bound tracker MCP are exposed, and each concrete payload goes through
+  the mutating permission gate and can only be approved once. Set the mode
+  to `"off"` for a hard boundary. Unbound, unknown, ambiguous, stale, and
+  subagent writes fail closed.
   Falls back to `runSubagent` / `executePhase` only when `chat` is absent.
 - **Model resolution:** Optional per-request `{ model, provider }` from the
   dashboard picker; otherwise `selectModel({ tier: 'planning' }, settings)`.

@@ -43,6 +43,12 @@ function parseTicketing(value: unknown): Record<string, unknown> | undefined {
   return Object.keys(value).length > 0 ? (value as Record<string, unknown>) : undefined
 }
 
+function withoutCreateSourceTicket(ticketing: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
+  if (!ticketing || !Object.prototype.hasOwnProperty.call(ticketing, 'createSourceTicket')) return ticketing
+  const { createSourceTicket: _create, ...rest } = ticketing
+  return Object.keys(rest).length > 0 ? rest : undefined
+}
+
 /** How the run card summarises `ticketing`. Anything beyond one preset or `enabled: false` is `custom`. */
 export function ticketUpdatesOf(ticketing: Record<string, unknown> | undefined): RunTicketUpdates {
   if (!ticketing) return 'default'
@@ -85,6 +91,7 @@ export function withCreateSourceTicket(
 /** `params` additions for POST /jobs. */
 export function runTicketParams(run: Pick<RunDraft, 'trackerRef' | 'ticketing'>): Record<string, unknown> {
   const ref = run.trackerRef?.externalId.trim() ? run.trackerRef : undefined
+  const ticketing = ref ? withoutCreateSourceTicket(run.ticketing) : run.ticketing
   return {
     ...(ref
       ? {
@@ -96,7 +103,7 @@ export function runTicketParams(run: Pick<RunDraft, 'trackerRef' | 'ticketing'>)
           },
         }
       : {}),
-    ...(run.ticketing ? { ticketing: run.ticketing } : {}),
+    ...(ticketing ? { ticketing } : {}),
   }
 }
 
@@ -155,7 +162,8 @@ export function inspectRun(assistantMessage: string, knownWorkflowPaths: string[
   }
 
   const trackerRef = parseTrackerRef(obj.trackerRef)
-  const ticketing = parseTicketing(obj.ticketing)
+  const parsedTicketing = parseTicketing(obj.ticketing)
+  const ticketing = trackerRef ? withoutCreateSourceTicket(parsedTicketing) : parsedTicketing
 
   return {
     ok: true,

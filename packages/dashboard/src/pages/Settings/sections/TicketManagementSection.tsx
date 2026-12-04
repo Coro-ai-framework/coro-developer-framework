@@ -224,9 +224,15 @@ export default function TicketManagementSection() {
       <SettingsSection title="Reading and linking">
         <ToggleRow
           title="Read tickets in plan mode"
-          description="Plan mode can read the tracker. It never writes to it."
+          description="Plan mode can read the bound tracker while investigating."
           checked={value<boolean>(['read', 'planMode'])}
           onChange={next => set(['read', 'planMode'], next)}
+        />
+        <ToggleRow
+          title="Approve ticket changes in plan mode"
+          description="Lets the main plan agent request changes through the bound tracker MCP. Every concrete change shows its full payload and requires one-time approval."
+          checked={value<'off' | 'ask'>(['write', 'planMode']) === 'ask'}
+          onChange={next => set(['write', 'planMode'], next ? 'ask' : 'off')}
         />
         <ToggleRow
           title="Re-read comments each phase"

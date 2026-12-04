@@ -99,10 +99,12 @@ export default function PermissionCard({ data }: CardRenderProps<PermissionCardD
           <pre className="mt-2 max-h-40 overflow-auto rounded-lg bg-overlay/70 p-2 font-mono text-[12px] text-fg">{request.subject}</pre>
         )
       ) : null}
-      {!isCapability && request.detail !== undefined ? <Details detail={request.detail} /> : null}
+      {!isCapability && request.detail !== undefined ? (
+        <Details detail={request.detail} defaultOpen={request.risk === 'mutating'} />
+      ) : null}
       {request.risk === 'mutating' ? (
         <p className="mt-2 text-[12px] text-warning-400">
-          This can change things outside the scratch directory (push code, call an API, deploy). It can only be approved once.
+          This can change things outside the scratch directory. Review the full payload above; it can only be approved once.
         </p>
       ) : null}
       {request.risk === 'outside-scratch' ? (
@@ -170,8 +172,8 @@ export default function PermissionCard({ data }: CardRenderProps<PermissionCardD
   )
 }
 
-function Details({ detail }: { detail: unknown }) {
-  const [open, setOpen] = useState(false)
+function Details({ detail, defaultOpen = false }: { detail: unknown; defaultOpen?: boolean }) {
+  const [open, setOpen] = useState(defaultOpen)
   const text = typeof detail === 'string' ? detail : JSON.stringify(detail, null, 2)
   return (
     <div className="mt-2">

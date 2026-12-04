@@ -232,6 +232,34 @@ export const TRACKER_MCP_PROFILES: ReadonlyArray<TrackerMcpProfile> = [
   GITHUB_PROFILE,
 ]
 
+/**
+ * Account connectors are attached by the executor, outside Coro's MCP config.
+ * Keep their tracker prefixes fail-closed if a transient inventory probe omits
+ * one; a later successful inventory replaces the empty allowlist with exact
+ * profile-known reads.
+ */
+export const AMBIENT_TRACKER_MCP_TOOL_PREFIXES: ReadonlyArray<string> = [
+  'mcp__claude_ai_Atlassian__',
+  'mcp__claude_ai_Linear__',
+  'mcp__claude_ai_GitHub__',
+]
+
+const KNOWN_TRACKER_WRITE_TOOL_NAMES = new Set(
+  TRACKER_MCP_PROFILES.flatMap(profile =>
+    TRACKER_OPS
+      .filter(op => !isReadOp(op))
+      .map(op => profile.tools[op])
+      .filter((name): name is string => Boolean(name)),
+  ),
+)
+
+/** Fail-closed fallback when tracker inventory is unavailable or stale. */
+export function isKnownTrackerWriteToolName(toolName: string): boolean {
+  const marker = toolName.lastIndexOf('__')
+  const bare = marker >= 0 ? toolName.slice(marker + 2) : toolName
+  return KNOWN_TRACKER_WRITE_TOOL_NAMES.has(bare)
+}
+
 export function matchTrackerProfile(server: ExecutorMcpServerInfo): TrackerMcpProfile | undefined {
   return TRACKER_MCP_PROFILES.find(p => p.matches(server))
 }

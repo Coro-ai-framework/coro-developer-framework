@@ -86,6 +86,27 @@ describe('permission rules', () => {
     expect(classifyIntakeTool('mcp__linear__list_issues', {}, { workRoot: '/scratch', attachedMcpIds: new Set() })).toMatchObject({ kind: 'deny' })
     expect(classifyIntakeTool('mcp__linear__list_issues', {}, { workRoot: '/scratch', attachedMcpIds: new Set(['linear']) }).kind).toBe('gated')
   })
+
+  it('fails closed for known tracker writes unless the bound tracker marked them for approval', () => {
+    const tool = 'mcp__linear__create_issue'
+    const base = { workRoot: '/scratch', attachedMcpIds: new Set(['linear']) }
+    expect(classifyIntakeTool(tool, {}, base)).toMatchObject({ kind: 'deny' })
+    expect(gated(classifyIntakeTool(tool, {}, {
+      ...base,
+      approvalRequiredTools: new Set([tool]),
+    })).risk).toBe('mutating')
+  })
+
+  it('fails closed for an uninventoried tool under a recognized tracker prefix', () => {
+    const prefix = 'mcp__claude_ai_Atlassian__'
+    const ctx = {
+      workRoot: '/scratch',
+      attachedMcpIds: new Set<string>(),
+      allowedTrackerToolsByPrefix: new Map([[prefix, new Set([`${prefix}getJiraIssue`])]]),
+    }
+    expect(classifyIntakeTool(`${prefix}getJiraIssue`, {}, ctx).kind).toBe('gated')
+    expect(classifyIntakeTool(`${prefix}deleteJiraIssue`, {}, ctx)).toMatchObject({ kind: 'deny' })
+  })
 })
 
 describe('run control', () => {

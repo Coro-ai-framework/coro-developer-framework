@@ -48,6 +48,21 @@ describe('parseRun ticket fields', () => {
     expect(run).not.toHaveProperty('ticketing')
     expect(parseRun(runBlock({ ticketing: ['x'] }), [WORKFLOW])).not.toHaveProperty('ticketing')
   })
+
+  it('drops source-ticket creation when the run already has a trackerRef', () => {
+    const run = parseRun(runBlock({
+      trackerRef: { externalId: 'WS-3' },
+      ticketing: {
+        preset: 'status-sync',
+        createSourceTicket: { mode: 'auto' },
+      },
+    }), [WORKFLOW])
+    expect(run?.ticketing).toEqual({ preset: 'status-sync' })
+    expect(parseRun(runBlock({
+      trackerRef: { externalId: 'WS-3' },
+      ticketing: { createSourceTicket: { mode: 'auto' } },
+    }), [WORKFLOW])).not.toHaveProperty('ticketing')
+  })
 })
 
 // Plan-mode conversations started before workflows moved to
@@ -103,6 +118,16 @@ describe('run-card ticket updates', () => {
       ticketing: { enabled: false },
     })
     expect(runTicketParams({ trackerRef: { externalId: '  ' } })).toEqual({})
+    expect(runTicketParams({
+      trackerRef: { externalId: 'WS-2' },
+      ticketing: {
+        preset: 'subtasks',
+        createSourceTicket: { mode: 'auto' },
+      },
+    })).toEqual({
+      trackerRef: { kind: 'ticket', externalId: 'WS-2' },
+      ticketing: { preset: 'subtasks' },
+    })
   })
 })
 

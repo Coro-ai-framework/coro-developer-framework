@@ -4,6 +4,7 @@ import {
   resolveTicketingPolicy,
   resolveTicketingPolicyDetailed,
   ticketingConfigSchema,
+  ticketingPolicyPatchSchema,
   ticketProjectFromKey,
   type TicketingConfig,
 } from '../../src/config/ticketing'
@@ -17,6 +18,7 @@ describe('resolveTicketingPolicy — defaults', () => {
     expect(p.tracker).toBe('auto')
     expect(p.preset).toBe('minimal')
     expect(p.read).toEqual({ planMode: true, jobs: true, commentsAtPhaseStart: false })
+    expect(p.write).toEqual({ planMode: 'ask' })
     expect(p.linking).toEqual({ branchName: true, prTitle: true, prBody: true })
     expect(p.sourceTicket.on.jobStarted).toEqual({ comment: true, status: null, labels: { add: [], remove: [] } })
     expect(p.sourceTicket.on.planReady.comment).toBe(false)
@@ -149,12 +151,30 @@ describe('ticketing schema', () => {
       enabled: true,
       tracker: 'mcp:claude_ai_Atlassian',
       preset: 'status-sync',
+      write: { planMode: 'ask' },
       workItemTickets: { mode: 'subtasks', grouping: 'repo', issueType: null, assignee: 'sourceAssignee', labels: ['coro'] },
       statusMap: { 'in-progress': 'In Progress' },
       overrides: [{ match: { project: 'WS' }, preset: 'subtasks' }],
     }
     const result = validateLocalConfig({ ticketing })
     expect(result.success).toBe(true)
+  })
+
+  it('rejects unsupported plan-mode write policies', () => {
+    expect(ticketingConfigSchema.safeParse({ write: { planMode: 'allow' } }).success).toBe(false)
+  })
+
+  it('keeps the plan-mode write setting out of per-run patches and overrides', () => {
+    expect(ticketingPolicyPatchSchema.safeParse({ write: { planMode: 'ask' } }).success).toBe(false)
+    expect(ticketingConfigSchema.safeParse({
+      overrides: [{ match: { repo: 'acme/payments' }, write: { planMode: 'ask' } }],
+    }).success).toBe(false)
+    const result = resolveTicketingPolicyDetailed(
+      { write: { planMode: 'off' } },
+      { runOverride: { write: { planMode: 'ask' } } },
+    )
+    expect(result.policy.write.planMode).toBe('off')
+    expect(result.runOverrideError).toContain('Unrecognized key')
   })
 
   it('local config without a ticketing block stays valid', () => {

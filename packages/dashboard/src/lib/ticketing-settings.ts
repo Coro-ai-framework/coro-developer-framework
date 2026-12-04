@@ -42,6 +42,7 @@ export interface ResolvedTicketingPolicy {
   tracker: string
   preset: TicketingPresetId
   read: { planMode: boolean; jobs: boolean; commentsAtPhaseStart: boolean }
+  write: { planMode: 'off' | 'ask' }
   linking: { branchName: boolean; prTitle: boolean; prBody: boolean }
   sourceTicket: { on: Record<string, ResolvedTicketEventAction> }
   workItemTickets: {

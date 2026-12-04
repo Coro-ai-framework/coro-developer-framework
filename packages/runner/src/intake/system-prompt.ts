@@ -49,6 +49,13 @@ const READ_ONLY_TOOL_RULES_TAIL = `- Lookup tools never write. Shell and file wr
 const READ_ONLY_TOOL_RULES = `${READ_ONLY_TOOL_RULES_HEAD}
 ${READ_ONLY_TOOL_RULES_TAIL}`
 
+function mainToolRulesTail(tracker: IntakeTrackerPrompt | undefined): string {
+  if (Object.keys(tracker?.writeTools ?? {}).length === 0) return READ_ONLY_TOOL_RULES_TAIL
+  return `- Lookup tools never write. Shell and file writes stay inside your scratch directory. Never push, publish, deploy, or open PRs from plan mode — even when a command or MCP tool would let you.
+- The bound tracker's write tools are the only exception: call one only when the developer explicitly asks for that exact ticket change. Every call needs one-time approval. Never comment, transition, create, edit, or link tickets merely to record the investigation or a run's progress.
+- If a tool errors, summarise the failure to the user and proceed with what you have.`
+}
+
 const PLUGIN_TRACKER_TOOL_LINES = `- tracker_get_issue: when the user names a ticket key (e.g. PROJ-123) or pastes a tracker URL. Extract the key from the last path segment of URLs like https://example.atlassian.net/browse/WS-5144 → WS-5144. Do not ask them to retype a key that is already in the URL.
 - tracker_get_comments: after reading a ticket, when the discussion likely carries decisions or clarifications the description omits. Comments are not part of tracker_get_issue.
 - tracker_search_issues: when the user describes work but you suspect a tracker entry already exists, or when you want to know whether this has been attempted before.
@@ -57,25 +64,47 @@ const PLUGIN_TRACKER_TOOL_LINES = `- tracker_get_issue: when the user names a ti
 function trackerToolLines(options: IntakePromptOptions): string {
   const tracker = options.tracker
   if (tracker?.source !== 'mcp') return options.trackerToolsEnabled ? PLUGIN_TRACKER_TOOL_LINES : ''
-  if (tracker.readsOff) {
-    return `- Tickets (${tracker.displayName}): reading tickets is turned off for plan mode. If the developer names a ticket, ask them to paste the parts that matter.\n`
-  }
   const { getIssue, getComments, searchIssues } = tracker.readTools
-  if (!getIssue && !searchIssues) {
+  const hasWrites = Object.keys(tracker.writeTools).length > 0
+  if (!tracker.readsOff && !getIssue && !searchIssues && !hasWrites) {
     return `- Tickets (${tracker.displayName}): its tools are turned off for this conversation. If the developer names a ticket, ask them to paste the parts that matter or to turn ${tracker.displayName} back on.\n`
   }
-  const lines = [
-    getIssue
-      ? `- ${getIssue} (${tracker.displayName}): when the user names a ticket key (e.g. PROJ-123) or pastes a tracker URL. Extract the key from the last path segment of URLs like https://example.atlassian.net/browse/WS-5144 → WS-5144. Do not ask them to retype a key that is already in the URL.`
-      : null,
-    getComments && getComments !== getIssue
-      ? `- ${getComments}: after reading a ticket, when the discussion likely carries decisions or clarifications the description omits.`
-      : null,
-    searchIssues
-      ? `- ${searchIssues}: when the user describes work but you suspect a tracker entry already exists, or when you want to know whether this has been attempted before.`
-      : null,
-    ...tracker.notes.map(note => `  Note: ${note}`),
-  ]
+  const lines: string[] = []
+  if (tracker.readsOff) {
+    lines.push(`- Tickets (${tracker.displayName}): reading tickets is turned off for plan mode. If the developer names a ticket, ask them to paste the parts that matter.`)
+  } else {
+    if (getIssue) {
+      lines.push(`- ${getIssue} (${tracker.displayName}): when the user names a ticket key (e.g. PROJ-123) or pastes a tracker URL. Extract the key from the last path segment of URLs like https://example.atlassian.net/browse/WS-5144 → WS-5144. Do not ask them to retype a key that is already in the URL.`)
+    }
+    if (getComments && getComments !== getIssue) {
+      lines.push(`- ${getComments}: after reading a ticket, when the discussion likely carries decisions or clarifications the description omits.`)
+    }
+    if (searchIssues) {
+      lines.push(`- ${searchIssues}: when the user describes work but you suspect a tracker entry already exists, or when you want to know whether this has been attempted before.`)
+    }
+  }
+  lines.push(...tracker.notes.map(note => `  Note: ${note}`))
+  const writeLabels: Record<string, string> = {
+    comment: 'add the developer-requested comment',
+    transition: 'make the developer-requested status change',
+    createIssue: 'create the developer-requested ticket',
+    updateIssue: 'edit the developer-requested ticket',
+    linkIssues: 'link the developer-requested tickets',
+  }
+  const seenWriteTools = new Set<string>()
+  for (const [op, tool] of Object.entries(tracker.writeTools)) {
+    if (!tool || seenWriteTools.has(tool)) continue
+    seenWriteTools.add(tool)
+    lines.push(
+      `- ${tool}: ${writeLabels[op] ?? 'make the developer-requested ticket change'}. ` +
+      'Call it only when the developer explicitly asks; the exact payload is shown for one-time approval.',
+    )
+  }
+  if (tracker.writeTools.createIssue) {
+    lines.push(
+      '- After creating a ticket, put the returned ticket key in "trackerRef" on the run and do not request createSourceTicket; otherwise the dispatched job may create a duplicate.',
+    )
+  }
   return `${lines.filter(Boolean).join('\n')}\n`
 }
 
@@ -100,9 +129,10 @@ function runTicketFieldsSection(tracker: IntakeTrackerPrompt | undefined): { sch
   } else {
     lines.push('- Ticket updates are turned off for this team, so omit "ticketing". The job only reads the ticket.')
   }
+  const planWrites = Object.keys(tracker.writeTools).length > 0
   return {
     schema,
-    guidance: `\nTicket fields on the run (plan mode never changes tickets itself — the job does, after dispatch):\n${lines.join('\n')}\n`,
+    guidance: `\nTicket fields on the run (${planWrites ? 'approved direct changes happen immediately; automatic lifecycle updates still belong to the job' : 'plan mode never changes tickets itself — the job does, after dispatch'}):\n${lines.join('\n')}\n`,
   }
 }
 
@@ -113,6 +143,7 @@ export function buildIntakeSystemPrompt(context: IntakeContext, options: IntakeP
   const localeHint = context.userLocale ? `\nUser locale hint: ${context.userLocale}` : ''
   const planModeMcpIds = options.planModeMcpServerIds ?? []
   const ticketFields = runTicketFieldsSection(options.toolsEnabled ? options.tracker : undefined)
+  const toolRulesTail = mainToolRulesTail(options.tracker)
 
   const planModeMcpSection = planModeMcpIds.length > 0
     ? `
@@ -166,7 +197,7 @@ ${options.checkoutEnabled
 
   const toolsSection = options.toolsEnabled
     ? `
-Tools (read-only — this is how you investigate):
+Tools:
 ${trackerToolLines(options)}- scm_list_files: to discover the repo layout. Start here when you don't already know the structure — call once on the repo root (omit "path" or pass ""), then descend into the directories that look relevant.
 - scm_read_file: when you need a file's contents. Confirm the path with scm_list_files first; do not guess paths.
 - scm_search_code: when the user names a symbol or string and you want to find it. On Bitbucket Cloud this can legitimately return 0 hits even when the symbol exists (workspaces below Standard plan are not in the search index), so do not retry the same search more than once — switch to scm_list_files instead.
@@ -174,7 +205,7 @@ ${options.checkoutEnabled ? `- scm_checkout: read-only snapshot of a repository 
 Tool rules:
 - Read as much as the investigation genuinely needs. Depth is the point of this conversation — you are not rationing calls. What you must not do is read aimlessly: every call should be answering a question you can name.
 ${READ_ONLY_TOOL_RULES_HEAD}
-${options.pastJobsEnabled ? '- Call list_past_jobs before guessing a job id. get_past_job is a catalog — never expect file bodies from it. Read artefacts one at a time with read_past_job_artifact; crawl the workspace with list_past_job_files / read_past_job_file. If a read is truncated, continue from nextOffset. Fold what you learned into the run description — the autonomous agent does not get these tool results. Do not abandon a past job for the live repo until the workspace is missing.\n' : ''}${READ_ONLY_TOOL_RULES_TAIL}
+${options.pastJobsEnabled ? '- Call list_past_jobs before guessing a job id. get_past_job is a catalog — never expect file bodies from it. Read artefacts one at a time with read_past_job_artifact; crawl the workspace with list_past_job_files / read_past_job_file. If a read is truncated, continue from nextOffset. Fold what you learned into the run description — the autonomous agent does not get these tool results. Do not abandon a past job for the live repo until the workspace is missing.\n' : ''}${toolRulesTail}
 - Your own prior tool results are replayed to you inside <evidence> blocks on your earlier turns. Read them before calling anything — re-reading a file that is already in your evidence wastes the developer's money and tells you nothing new.
 - When the developer names a ticket, read it (and its comments when the thread looks load-bearing) and fold the substance into your investigation. The autonomous agent that runs later works from the run description you eventually write, not from your ticket reads. Never write "see PROJ-123" and stop there.
 `
@@ -328,6 +359,28 @@ How to report (this is your final message, returned verbatim to the other agent)
 - Cite every file path, symbol, ticket key, or job id you relied on.
 - End with what you could not determine, if anything.
 - Never emit <run>, <review>, <findings>, or <readiness> blocks — those belong to the other agent.`
+}
+
+/**
+ * Live policy framing for the current user turn. Resumed executor sessions
+ * may retain an older system prompt, while ticketing settings are read on
+ * every turn; this block makes the current write boundary authoritative.
+ */
+export function renderTrackerAccessBlock(tracker: IntakeTrackerPrompt | undefined): string {
+  if (tracker?.source !== 'mcp') return ''
+  const writeTools = [...new Set(Object.values(tracker.writeTools).filter((tool): tool is string => Boolean(tool)))]
+  if (writeTools.length === 0) {
+    return `<tracker-access>
+Current live policy: plan mode cannot write through ${tracker.displayName}. Do not attempt ticket mutations.
+This live policy supersedes older tracker-access guidance retained in the conversation.
+</tracker-access>`
+  }
+  return `<tracker-access>
+Current live policy: when the developer explicitly requests a ticket change, you may call these bound ${tracker.displayName} write tools:
+${writeTools.map(tool => `- ${tool}`).join('\n')}
+Every concrete call pauses for one-time developer approval with its full payload. Do not claim plan mode has a fixed no-write boundary.
+This live policy supersedes older tracker-access guidance retained in the conversation.
+</tracker-access>`
 }
 
 /**
