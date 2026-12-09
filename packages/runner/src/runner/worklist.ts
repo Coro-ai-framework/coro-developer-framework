@@ -347,7 +347,8 @@ const RESULT_TTL_MS = 750
 export class WorklistService {
   private readonly jobs = new Map<string, CachedJob>()
   private readonly conversations = new Map<string, CachedConversation>()
-  private inflight: Promise<WorklistInput> | null = null
+  private revision = 0
+  private inflight: { revision: number; result: Promise<WorklistInput> } | null = null
   private last: { at: number; value: WorklistInput } | null = null
 
   constructor(
@@ -356,19 +357,30 @@ export class WorklistService {
     private readonly clock: () => number = Date.now,
   ) {}
 
+  invalidate(): void {
+    this.revision += 1
+    this.last = null
+  }
+
   async get(pinnedKeys: ReadonlySet<string> = new Set()): Promise<Worklist> {
     const now = this.clock()
     if (this.last && now - this.last.at < RESULT_TTL_MS) return assembleWorklist(this.last.value, pinnedKeys)
-    if (this.inflight) return assembleWorklist(await this.inflight, pinnedKeys)
-    this.inflight = this.build()
-      .then(value => {
-        this.last = { at: this.clock(), value }
-        return value
-      })
-      .finally(() => {
-        this.inflight = null
-      })
-    return assembleWorklist(await this.inflight, pinnedKeys)
+    if (!this.inflight) {
+      const revision = this.revision
+      const result = this.build()
+        .then(value => {
+          if (revision === this.revision) this.last = { at: this.clock(), value }
+          return value
+        })
+        .finally(() => {
+          this.inflight = null
+        })
+      this.inflight = { revision, result }
+    }
+    const { revision, result } = this.inflight
+    const value = await result
+    // A rename during a build invalidates that result as well as a cached one.
+    return revision === this.revision ? assembleWorklist(value, pinnedKeys) : this.get(pinnedKeys)
   }
 
   private async build(): Promise<WorklistInput> {

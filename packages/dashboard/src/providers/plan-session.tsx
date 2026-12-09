@@ -22,8 +22,10 @@ import {
   investigationTitleFromItems,
   putInvestigation,
   putToolAccess,
+  renameInvestigation,
   respondToPermission,
   type IntakePermissionRequest,
+  type InvestigationRecord,
   type InvestigationStatus,
   type ToolAccessPatch,
   type ToolAccessView,
@@ -114,6 +116,8 @@ export interface PlanSessionApi extends PlanSessionState {
   canStop: boolean
   openInvestigation: (id: string) => Promise<void>
   removeInvestigation: (id: string) => Promise<void>
+  renameConversation: (id: string, title: string) => Promise<void>
+  savedConversation: Pick<InvestigationRecord, 'id' | 'customTitle' | 'updatedAt'> | null
   setModelChoice: (next: { provider: string; model: string }) => void
   updateCard: (itemId: string, data: unknown) => void
   markCardDispatched: (itemId: string, jobId: string) => void
@@ -197,6 +201,7 @@ export function PlanSessionProvider({ children }: { children: ReactNode }) {
   const [awaitingServerTurn, setAwaitingServerTurn] = useState(false)
   const [toolAccess, setToolAccess] = useState<ToolAccessView | null>(null)
   const [openError, setOpenError] = useState<{ id: string; message: string } | null>(null)
+  const [savedConversation, setSavedConversation] = useState<PlanSessionApi['savedConversation']>(null)
 
   const abortRef = useRef<AbortController | null>(null)
   const busyRef = useRef(false)
@@ -238,6 +243,19 @@ export function PlanSessionProvider({ children }: { children: ReactNode }) {
   contextWindowRef.current = contextWindow
   dispatchedByConversationRef.current = dispatchedByConversation
   const refreshWorklist = useRefreshWorklist()
+
+  const rememberSavedConversation = useCallback((
+    { id, customTitle, updatedAt }: NonNullable<PlanSessionApi['savedConversation']>,
+    fromTurnPoll = false,
+  ) => {
+    setSavedConversation(current => {
+      if (current?.id === id && (current.updatedAt > updatedAt
+        || (current.updatedAt === updatedAt && (fromTurnPoll || current.customTitle === customTitle)))) {
+        return current
+      }
+      return { id, customTitle, updatedAt }
+    })
+  }, [])
 
   const commitItems = useCallback((updater: (prev: ActivityItem[]) => ActivityItem[]) => {
     const next = updater(itemsRef.current)
@@ -303,6 +321,9 @@ export function PlanSessionProvider({ children }: { children: ReactNode }) {
         return
       }
       if (result.session) {
+        if (sessionIdRef.current === opts.id) {
+          rememberSavedConversation(result.session)
+        }
         rememberDispatched(opts.id, result.session.dispatchedJobId)
         refreshWorklist()
       }
@@ -312,7 +333,7 @@ export function PlanSessionProvider({ children }: { children: ReactNode }) {
       // which is how a started run vanished from the conversation.
       console.warn('Failed to persist investigation snapshot', err)
     }
-  }, [refreshWorklist, rememberDispatched])
+  }, [refreshWorklist, rememberDispatched, rememberSavedConversation])
 
   const enqueueSnapshot = useCallback((snapshot: Parameters<typeof persistNow>[0]) => {
     persistChainRef.current = persistChainRef.current.then(() => persistNow(snapshot)).catch(() => undefined)
@@ -354,8 +375,23 @@ export function PlanSessionProvider({ children }: { children: ReactNode }) {
     dispatchedJobId?: string
   }) => enqueuePersist(opts), [enqueuePersist])
 
+  const renameConversation = useCallback((id: string, title: string) => {
+    const request = persistChainRef.current.then(async () => {
+      const saved = await renameInvestigation(id, title)
+      if (sessionIdRef.current === id) {
+        rememberSavedConversation({ id, customTitle: saved.title, updatedAt: saved.updatedAt })
+      }
+      refreshWorklist()
+    })
+    // Reopening this conversation must wait for the rename, just like an autosave.
+    persistChainRef.current = request.catch(() => undefined)
+    return request
+  }, [refreshWorklist, rememberSavedConversation])
+
   const applyRecord = useCallback((record: {
     id: string
+    customTitle?: string
+    updatedAt: string
     items: unknown[]
     turns?: unknown
     streaming?: boolean
@@ -367,7 +403,7 @@ export function PlanSessionProvider({ children }: { children: ReactNode }) {
     modelChoice?: { provider: string; model: string }
     pendingPermissions?: IntakePermissionRequest[]
     dispatchedJobId?: string | null
-  }) => {
+  }, fromTurnPoll = false) => {
     skipNextPersistRef.current = true
     turnGenerationRef.current += 1
     setSwitching(false)
@@ -397,6 +433,8 @@ export function PlanSessionProvider({ children }: { children: ReactNode }) {
     itemsRef.current = nextItems
     bootSessionId = record.id
     setSessionId(record.id)
+    // A turn-recovery poll can finish after a rename it did not yet observe.
+    rememberSavedConversation(record, fromTurnPoll)
     setItems(nextItems)
     setTurnCount(record.turnCount)
     setTotalTokens(record.tokens + (live?.tokens ?? 0))
@@ -413,7 +451,7 @@ export function PlanSessionProvider({ children }: { children: ReactNode }) {
     setPartialText(live?.partialText ?? '')
     setPartialThinking(live?.partialThinking ?? '')
     setError(null)
-  }, [markRunning, rememberDispatched])
+  }, [markRunning, rememberDispatched, rememberSavedConversation])
 
   const mintEmpty = useCallback((id?: string) => {
     turnGenerationRef.current += 1
@@ -428,6 +466,7 @@ export function PlanSessionProvider({ children }: { children: ReactNode }) {
     itemsRef.current = []
     bootSessionId = next
     setSessionId(next)
+    setSavedConversation(null)
     setItems([])
     busyRef.current = false
     setBusy(false)
@@ -480,7 +519,7 @@ export function PlanSessionProvider({ children }: { children: ReactNode }) {
           }
           return
         }
-        applyRecord(full)
+        applyRecord(full, true)
       } catch {
         // A blip must not look like the turn ended.
       }
@@ -1031,6 +1070,8 @@ export function PlanSessionProvider({ children }: { children: ReactNode }) {
       canStop,
       openInvestigation,
       removeInvestigation,
+      renameConversation,
+      savedConversation,
       setModelChoice,
       updateCard,
       markCardDispatched,
@@ -1069,6 +1110,8 @@ export function PlanSessionProvider({ children }: { children: ReactNode }) {
       canStop,
       openInvestigation,
       removeInvestigation,
+      renameConversation,
+      savedConversation,
       updateCard,
       markCardDispatched,
       persistSnapshot,

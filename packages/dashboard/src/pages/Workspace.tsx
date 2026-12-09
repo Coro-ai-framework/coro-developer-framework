@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
-import { RotateCcw } from 'lucide-react'
+import { Check, Pencil, RotateCcw, X } from 'lucide-react'
 import ActivityFeed from '../components/activity/activity-feed'
 import PlanComposer from '../components/plan/plan-composer'
 import { PLAN_CARD_RENDERERS } from '../components/plan/cards'
@@ -8,6 +8,7 @@ import RunnerSetupAlerts from '../components/setup/runner-setup-alerts'
 import InspectorPane from '../components/workspace/inspector-pane'
 import NeedsYouSummary from '../components/workspace/needs-you-summary'
 import { Button } from '../components/ui/button'
+import { Input } from '../components/ui/input'
 import { Skeleton } from '../components/ui/skeleton'
 import { requestJson } from '../lib/http'
 import { investigationTitleFromItems } from '../lib/intake-investigation'
@@ -76,26 +77,128 @@ function useWorkspaceContext() {
   return { scmWarning }
 }
 
-function ConversationHeader() {
+function ConversationHeader({ activeId }: { activeId?: string }) {
   const session = usePlanSession()
-  const title = session.hasProgress ? investigationTitleFromItems(session.items) : 'New conversation'
+  const saved = activeId && session.savedConversation?.id === activeId ? session.savedConversation : null
+  const title = saved?.customTitle ?? (session.hasProgress ? investigationTitleFromItems(session.items) : 'New conversation')
   const readiness = session.hasProgress && session.readiness ? getReadinessMeta(session.readiness.state) : null
+  const [draft, setDraft] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const editing = draft !== null
+  const inputRef = useRef<HTMLInputElement>(null)
+  const renameRef = useRef<HTMLButtonElement>(null)
+  const restoreFocus = useRef(false)
+  const errorId = useId()
+
+  useEffect(() => {
+    if (editing) {
+      inputRef.current?.focus()
+      inputRef.current?.select()
+    } else if (restoreFocus.current) {
+      restoreFocus.current = false
+      renameRef.current?.focus()
+    }
+  }, [editing])
+
+  const closeEditor = () => {
+    restoreFocus.current = true
+    setDraft(null)
+    setError(null)
+  }
+
+  const save = async () => {
+    const next = draft?.trim()
+    if (!saved || saving || !next) return
+    setSaving(true)
+    setError(null)
+    try {
+      await session.renameConversation(saved.id, next)
+      closeEditor()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not rename the conversation.')
+      inputRef.current?.focus()
+    } finally {
+      setSaving(false)
+    }
+  }
+
   return (
-    <div className="flex h-12 shrink-0 items-center gap-3 border-b border-line px-4 lg:px-6">
-      <h1 className="min-w-0 truncate text-[14px] font-semibold tracking-tight text-fg" title={title}>
-        {title}
-      </h1>
-      {session.busy ? (
-        <span className="inline-flex shrink-0 items-center gap-1.5 text-[11.5px] text-accent-300">
-          <span className="size-1.5 animate-pulse-dot rounded-full bg-accent-400" aria-hidden />
-          Working
-        </span>
-      ) : readiness ? (
-        <span className="inline-flex shrink-0 items-center gap-1.5 text-[11.5px] text-fg-muted">
-          <span className={cn('size-1.5 rounded-full', toneDotClasses(readiness.tone))} aria-hidden />
-          {readiness.label}
-        </span>
-      ) : null}
+    <div className="shrink-0 border-b border-line px-4 lg:px-6">
+      <div className="flex h-12 min-w-0 items-center gap-2">
+        {saved && editing ? (
+          <form
+            className="flex min-w-0 max-w-xl flex-1 items-center gap-1"
+            onSubmit={event => {
+              event.preventDefault()
+              void save()
+            }}
+            onKeyDown={event => {
+              if (event.key === 'Escape' && !saving && !event.nativeEvent.isComposing) {
+                event.stopPropagation()
+                closeEditor()
+              }
+            }}
+          >
+            <Input
+              ref={inputRef}
+              aria-label="Conversation title"
+              aria-describedby={error ? errorId : undefined}
+              className="h-8 min-w-0 px-2 py-0"
+              value={draft}
+              readOnly={saving}
+              onChange={event => {
+                setDraft(event.target.value)
+                setError(null)
+              }}
+              onKeyDown={event => {
+                if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                  event.preventDefault()
+                  void save()
+                }
+              }}
+            />
+            <Button type="submit" variant="ghost" size="icon" className="size-8" disabled={!draft.trim() || saving} aria-label="Save title" title="Save title (Enter)">
+              <Check />
+            </Button>
+            <Button type="button" variant="ghost" size="icon" className="size-8" disabled={saving} onClick={closeEditor} aria-label="Cancel rename" title="Cancel rename (Esc)">
+              <X />
+            </Button>
+          </form>
+        ) : (
+          <>
+            <h1 className="min-w-0 truncate text-[14px] font-semibold tracking-tight text-fg" title={title}>
+              {title}
+            </h1>
+            {saved && (
+              <Button
+                ref={renameRef}
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="size-8"
+                title="Rename conversation"
+                aria-label="Rename conversation"
+                onClick={() => setDraft(title)}
+              >
+                <Pencil />
+              </Button>
+            )}
+          </>
+        )}
+        {session.busy ? (
+          <span className="inline-flex shrink-0 items-center gap-1.5 text-[11.5px] text-accent-300">
+            <span className="size-1.5 animate-pulse-dot rounded-full bg-accent-400" aria-hidden />
+            Working
+          </span>
+        ) : readiness ? (
+          <span className="inline-flex shrink-0 items-center gap-1.5 text-[11.5px] text-fg-muted">
+            <span className={cn('size-1.5 rounded-full', toneDotClasses(readiness.tone))} aria-hidden />
+            {readiness.label}
+          </span>
+        ) : null}
+      </div>
+      {editing && error && <p id={errorId} role="alert" className="pb-2 text-xs text-danger-300">{error}</p>}
     </div>
   )
 }
@@ -141,7 +244,7 @@ export default function Workspace() {
           target ? 'hidden lg:flex lg:w-[420px] lg:shrink-0 xl:w-[460px]' : 'flex-1',
         )}
       >
-        <ConversationHeader />
+        <ConversationHeader key={conversationId} activeId={!loadingConversation && !failed ? conversationId : undefined} />
         <div className="flex min-h-0 flex-1 flex-col px-4 lg:px-6">
           <div className="shrink-0 pt-3 empty:hidden">
             <RunnerSetupAlerts />

@@ -300,6 +300,20 @@ describe('WorklistService', () => {
     expect(backend.listRecordVersions).toHaveBeenCalledTimes(1)
   })
 
+  it('rebuilds if a rename invalidates a worklist fetch in flight', async () => {
+    const original = investigation({ id: 'c', title: 'Original' })
+    const { backend, investigations } = fakeBackend({ jobs: [], investigations: [original] })
+    const service = new WorklistService(backend as unknown as StateBackend, live, () => NOW)
+    backend.getInvestigation.mockImplementationOnce(async () => {
+      investigations.set('c', { ...original, title: 'Renamed', updatedAt: new Date(NOW).toISOString() })
+      service.invalidate()
+      return original
+    })
+
+    expect((await service.get()).conversations[0]?.title).toBe('Renamed')
+    expect(backend.listRecordVersions).toHaveBeenCalledTimes(2)
+  })
+
   it('applies each caller’s pins independently to a shared cached build', async () => {
     const jobs = Array.from({ length: WORKLIST_RECENT_RUNS }, (_, i) => job({ id: `r${i}`, status: 'complete' }))
     jobs.push(job({ id: 'old', status: 'complete', updatedAt: '2025-01-01T00:00:00.000Z' }))

@@ -7,6 +7,8 @@ import type {
   ChatToolCallRecord,
   ConversationMessage,
   ExecutorCapabilities,
+  ExecutorMcpInspectRequest,
+  ExecutorMcpServerInfo,
   ExecutorModelDescriptor,
   ExecutorSessionController,
   HookPolicy,
@@ -34,6 +36,7 @@ import type { ClassifyOptions } from '@coro-ai/plugin-sdk'
 import { hasOpenAiApiKey, resolveOpenAiClientOptions } from './auth'
 import { testOpenAiCredentials } from './test-connection'
 import { McpFunctionBridge, type OpenAiFunctionOutputItem, type OpenAiToolCall } from './mcp-bridge'
+import { inspectExternalMcpServers } from './mcp-inventory'
 import { ExternalMcpConnectionPool } from './mcp-pool'
 import {
   OPENAI_MODELS,
@@ -224,6 +227,20 @@ export class OpenAiExecutor implements PhaseExecutorRuntime<OpenAiAuthConfig> {
 
   defaultAliases(): Record<string, { provider: string; model: string }> {
     return openAiDefaultAliases()
+  }
+
+  async inspectMcpServers(req: ExecutorMcpInspectRequest): Promise<ExecutorMcpServerInfo[]> {
+    try {
+      return await inspectExternalMcpServers({
+        ...(req.pluginMcpServers ? { pluginMcpServers: req.pluginMcpServers } : {}),
+        ...(req.timeoutMs ? { timeoutMs: req.timeoutMs } : {}),
+        ...(req.signal ? { signal: req.signal } : {}),
+        logger: this.logger,
+      })
+    } catch (err) {
+      this.logger.warn({ err }, 'MCP inventory unavailable')
+      return []
+    }
   }
 
   async *executePhase(req: PhaseExecutionRequest): AsyncIterable<PhaseExecutorEvent> {

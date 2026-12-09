@@ -15,6 +15,7 @@ import {
   deleteIntakeSession,
   ensureIntakeWorkRoot,
   intakeTurnActive,
+  isIntakeSessionDiscarded,
   listIntakeWorkRoots,
   peekIntakeSession,
   updateIntakeToolAccess,
@@ -40,6 +41,7 @@ export function registerIntakeRoutes(
     /** Lets plan mode act on the runs a conversation started. */
     runControl?: RunControl
     mode?: 'hybrid' | 'local'
+    onConversationRenamed?: () => void
   },
 ): void {
   const { stateBackend, logger, plugins, runnerCtx, runControl } = opts
@@ -242,6 +244,32 @@ export function registerIntakeRoutes(
     } catch (err) {
       logger.error({ err, sessionId }, 'GET /intake/sessions/:id failed')
       res.status(500).json({ error: (err as Error).message })
+    }
+  })
+
+  app.patch('/intake/sessions/:sessionId', async (req: Request, res: Response) => {
+    const sessionId = String(req.params['sessionId'] ?? '').trim()
+    if (!sessionId) {
+      res.status(400).json({ error: 'sessionId is required' })
+      return
+    }
+    const raw = req.body?.title
+    const title = typeof raw === 'string' ? raw.trim() : ''
+    if (!title || title.length > 160 || /[\r\n]/.test(title)) {
+      res.status(400).json({ error: 'Enter a single-line title of 1–160 characters.' })
+      return
+    }
+    try {
+      if (!await stateBackend.getInvestigation(sessionId) || isIntakeSessionDiscarded(sessionId)) {
+        res.status(404).json({ error: 'Conversation not found' })
+        return
+      }
+      const session = await stateBackend.upsertInvestigation({ id: sessionId, customTitle: title })
+      opts.onConversationRenamed?.()
+      res.json({ title: session.title, updatedAt: session.updatedAt })
+    } catch (err) {
+      logger.error({ err, sessionId }, 'PATCH /intake/sessions/:id failed')
+      res.status(500).json({ error: 'Could not rename the conversation.' })
     }
   })
 

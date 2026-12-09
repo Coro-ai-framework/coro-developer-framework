@@ -100,8 +100,12 @@ export function mergeInvestigation(
   patch: InvestigationPatch,
   now: string,
 ): Investigation {
+  // A rename must not recreate a conversation deleted while the request was in flight.
+  if (patch.customTitle !== undefined && !existing) throw new Error('Conversation not found')
   const turns = patch.turns ?? existing?.turns ?? []
-  const title = patch.title
+  const customTitle = patch.customTitle ?? existing?.customTitle
+  const title = customTitle
+    ?? patch.title
     ?? existing?.title
     ?? titleFromTurns(turns)
 
@@ -141,6 +145,7 @@ export function mergeInvestigation(
   const merged: Investigation = {
     id: patch.id,
     title: title.trim() ? title : 'Draft',
+    ...(customTitle ? { customTitle } : {}),
     status: resolveStatus(existing?.status, patch.status),
     items: patch.items ?? existing?.items ?? [],
     turns,
@@ -171,6 +176,7 @@ export function mergeInvestigation(
 function investigationUnchanged(existing: Investigation, next: Investigation): boolean {
   return (
     existing.title === next.title
+    && existing.customTitle === next.customTitle
     && existing.status === next.status
     && existing.turnCount === next.turnCount
     && existing.tokens === next.tokens

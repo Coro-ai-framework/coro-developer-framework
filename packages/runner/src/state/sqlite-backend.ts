@@ -473,7 +473,7 @@ export class SqliteStateBackend implements StateBackend {
   // ── Investigations ─────────────────────────────────────────────────────────
 
   async upsertInvestigation(patch: InvestigationPatch): Promise<Investigation> {
-    const existing = await this.getInvestigation(patch.id)
+    const existing = this.readInvestigation(patch.id)
     const now = new Date().toISOString()
     const merged = mergeInvestigation(existing, patch, now)
 
@@ -490,6 +490,10 @@ export class SqliteStateBackend implements StateBackend {
   }
 
   async getInvestigation(id: string): Promise<Investigation | null> {
+    return this.readInvestigation(id)
+  }
+
+  private readInvestigation(id: string): Investigation | null {
     const row = this.db.prepare('SELECT data FROM investigations WHERE id = ?')
       .get(id) as { data: string } | undefined
     if (!row) return null

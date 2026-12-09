@@ -74,6 +74,7 @@ export interface InvestigationSummary {
 export interface InvestigationRecord {
   id: string
   title: string
+  customTitle?: string
   status: InvestigationStatus
   items: unknown[]
   turns: unknown[]
@@ -121,7 +122,7 @@ export function truncateInvestigationTitle(
   return trimmed.length > max ? `${trimmed.slice(0, max)}…` : trimmed
 }
 
-/** Shared by the workspace tab subtitle, PUT title, and Recents rail. */
+/** The automatic title used by the workspace header and snapshot autosave. */
 export function investigationTitleFromItems(items: ActivityItem[]): string {
   for (let i = items.length - 1; i >= 0; i--) {
     const item = items[i]
@@ -159,6 +160,10 @@ export async function putInvestigation(
   body: InvestigationPutBody,
 ): Promise<{ persisted: boolean; session: InvestigationRecord | null }> {
   return requestJson(`/intake/sessions/${encodeURIComponent(id)}`, jsonRequest(body, { method: 'PUT' }))
+}
+
+export async function renameInvestigation(id: string, title: string): Promise<Pick<InvestigationRecord, 'title' | 'updatedAt'>> {
+  return requestJson(`/intake/sessions/${encodeURIComponent(id)}`, jsonRequest({ title }, { method: 'PATCH' }))
 }
 
 export async function respondToPermission(

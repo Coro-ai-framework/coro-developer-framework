@@ -13,6 +13,7 @@ import {
   recordIntakeTurn,
   resetIntakeSessionsForTests,
 } from '../../src/intake/session-store'
+import { persistLiveIntakeSession } from '../../src/intake/persist'
 import { resolveIntelligenceRoot } from '../integration/repo-root'
 import {
   createIntakePermissionBroker,
@@ -119,6 +120,48 @@ describe('intake session HTTP', () => {
     expect(list.total).toBe(1)
     expect(list.sessions[0]?.title).toBe('Add rate limiting')
     expect(list.sessions[0]?.items).toBeUndefined()
+  })
+
+  it('renames an existing conversation without touching its transcript or letting autosaves rename it back', async () => {
+    const base = await start()
+    const id = 'inv-rename'
+    const url = `${base}/intake/sessions/${id}`
+    const items = [{ kind: 'message', id: '1', role: 'user', text: 'Add rate limiting' }]
+    const write = (method: string, body: unknown) => fetch(url, {
+      method,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+
+    expect((await write('PATCH', { title: 'Not started' })).status).toBe(404)
+    expect((await write('PUT', { items, title: 'Add rate limiting' })).status).toBe(200)
+    const worklist = async () => {
+      const response = await fetch(`${base}/worklist`)
+      return response.json()
+    }
+    expect(JSON.stringify(await worklist())).toContain('Add rate limiting')
+
+    for (const title of ['   ', 'x'.repeat(161), 42]) {
+      expect((await write('PATCH', { title })).status).toBe(400)
+    }
+    const renamed = await write('PATCH', { title: '  API throttling rollout  ' })
+    expect(renamed.status).toBe(200)
+    expect(await renamed.json()).toEqual({ title: 'API throttling rollout', updatedAt: expect.any(String) })
+    expect(JSON.stringify(await worklist())).toContain('API throttling rollout')
+
+    recordIntakeTurn(id, { user: 'Add rate limiting', assistant: 'Done.', evidence: [], usage })
+    await persistLiveIntakeSession(backend, id)
+    expect((await write('PUT', { items, title: 'generated-service-name' })).status).toBe(200)
+
+    resetIntakeSessionsForTests()
+    expect(await fetch(url).then(r => r.json())).toMatchObject({
+      title: 'API throttling rollout',
+      customTitle: 'API throttling rollout',
+      items,
+      turns: [{ user: 'Add rate limiting', assistant: 'Done.' }],
+    })
+    const list = await fetch(`${base}/intake/sessions`).then(r => r.json())
+    expect(list.sessions[0]?.title).toBe('API throttling rollout')
   })
 
   it('puts findings and preserves them when a later PUT omits the field', async () => {

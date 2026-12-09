@@ -464,6 +464,18 @@ describe('SqliteStateBackend', () => {
       expect(loaded?.tokens).toBe(12)
     })
 
+    it('keeps both a rename and a concurrent turn update', async () => {
+      const id = 'inv-rename'
+      await backend.upsertInvestigation(patch(id, 'Original'))
+
+      await Promise.all([
+        backend.upsertInvestigation({ id, customTitle: 'My title' }),
+        backend.upsertInvestigation({ id, title: 'Generated', tokens: 42 }),
+      ])
+
+      expect(await backend.getInvestigation(id)).toMatchObject({ title: 'My title', tokens: 42 })
+    })
+
     it('deletes a row', async () => {
       await backend.upsertInvestigation(patch('inv-del', 'gone'))
       await backend.deleteInvestigation('inv-del')

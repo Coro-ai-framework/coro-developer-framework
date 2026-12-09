@@ -1373,7 +1373,14 @@ export function createRunnerServer(opts: RunnerServerOptions): http.Server {
     }
   })
 
-  registerIntakeRoutes(app, { stateBackend, logger, plugins, runnerCtx, runControl: dispatcher, mode })
+  const worklist = new WorklistService(stateBackend, {
+    streaming: intakeTurnActive,
+    pendingPermissions: id => listPendingIntakePermissions(id).length,
+  })
+  registerIntakeRoutes(app, {
+    stateBackend, logger, plugins, runnerCtx, runControl: dispatcher, mode,
+    onConversationRenamed: () => worklist.invalidate(),
+  })
 
   // ── Job CRUD ────────────────────────────────────────────────────────────
 
@@ -1419,11 +1426,6 @@ export function createRunnerServer(opts: RunnerServerOptions): http.Server {
       return job
     }
   }
-
-  const worklist = new WorklistService(stateBackend, {
-    streaming: intakeTurnActive,
-    pendingPermissions: id => listPendingIntakePermissions(id).length,
-  })
 
   // The dashboard sidebar polls this. `no-cache` makes the browser revalidate
   // with the ETag Express derives from the body, so an unchanged list costs a

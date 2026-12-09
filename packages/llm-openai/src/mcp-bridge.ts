@@ -92,6 +92,11 @@ export interface ExternalMcpFailure {
   reason: string
 }
 
+/** Prefix of a server's tools as the model sees them: `mcp__<serverId>__`. */
+export function bridgeToolPrefix(serverId: string): string {
+  return `mcp__${serverId}__`
+}
+
 export class McpFunctionBridge {
   private readonly bindings = new Map<string, ToolBinding>()
   private readonly externalConnections: ExternalMcpClientConnection[] = []
@@ -126,7 +131,7 @@ export class McpFunctionBridge {
             this.externalConnections.push(connection)
           }
           for (const tool of connection.tools) {
-            const openAiName = `mcp__${serverId}__${tool.name}`
+            const openAiName = `${bridgeToolPrefix(serverId)}${tool.name}`
             this.bindings.set(openAiName, {
               kind: 'external',
               openAiName,
@@ -289,7 +294,7 @@ export class McpFunctionBridge {
     if (!instance?._registeredTools) return
     for (const [toolName, definition] of Object.entries(instance._registeredTools)) {
       if (definition.enabled === false) continue
-      const openAiName = `mcp__${serverId}__${toolName}`
+      const openAiName = `${bridgeToolPrefix(serverId)}${toolName}`
       this.bindings.set(openAiName, {
         kind: 'sdk',
         openAiName,

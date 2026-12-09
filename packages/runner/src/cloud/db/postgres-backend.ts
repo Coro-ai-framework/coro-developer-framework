@@ -608,35 +608,34 @@ export class PostgresStateBackend implements StateBackend {
   // ── Investigations ────────────────────────────────────────────────────────
 
   async upsertInvestigation(patch: InvestigationPatch): Promise<Investigation> {
-    const existing = await this.getInvestigation(patch.id)
-    const now = new Date()
-    const merged = mergeInvestigation(existing, patch, now.toISOString())
-    const data = merged as unknown as Record<string, unknown>
-
-    if (existing) {
-      await this.db
-        .update(schema.investigations)
-        .set({
+    const table = schema.investigations
+    const where = and(eq(table.id, patch.id), eq(table.teamId, this.teamId))
+    return this.db.transaction(async tx => {
+      // Merge against the latest committed row so an autosave and a rename
+      // cannot write separate copies of the same conversation over each other.
+      const [row] = await tx.select({ data: table.data }).from(table).where(where).for('update')
+      const existing = row ? row.data as unknown as Investigation : null
+      const now = new Date()
+      const merged = mergeInvestigation(existing, patch, now.toISOString())
+      const data = merged as unknown as Record<string, unknown>
+      if (existing) {
+        await tx.update(table).set({
           data,
           status: merged.status,
           updatedAt: now,
+        }).where(where)
+      } else {
+        await tx.insert(table).values({
+          id: merged.id,
+          teamId: this.teamId,
+          data,
+          status: merged.status,
+          createdAt: now,
+          updatedAt: now,
         })
-        .where(and(
-          eq(schema.investigations.id, merged.id),
-          eq(schema.investigations.teamId, this.teamId),
-        ))
-    } else {
-      await this.db.insert(schema.investigations).values({
-        id: merged.id,
-        teamId: this.teamId,
-        data,
-        status: merged.status,
-        createdAt: new Date(merged.createdAt),
-        updatedAt: now,
-      })
-    }
-
-    return merged
+      }
+      return merged
+    })
   }
 
   async getInvestigation(id: string): Promise<Investigation | null> {

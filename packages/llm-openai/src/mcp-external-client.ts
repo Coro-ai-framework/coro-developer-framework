@@ -23,6 +23,7 @@ export interface ExternalMcpTool {
   name: string
   description?: string
   inputSchema?: Record<string, unknown>
+  annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean }
 }
 
 export interface ExternalMcpClientConnection {
@@ -54,6 +55,7 @@ export async function connectExternalMcpServer(
       name: t.name,
       description: t.description,
       inputSchema: (t.inputSchema as Record<string, unknown> | undefined) ?? undefined,
+      ...(t.annotations ? { annotations: t.annotations } : {}),
     }))
   } catch (err) {
     await safeClose(client)
